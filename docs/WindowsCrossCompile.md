@@ -31,6 +31,9 @@ Windows on a non-Windows host. You need three things:
    On case-sensitive file systems, the headers and libraries must also be
    reachable with the spellings used by `#include` directives and by
    `/DEFAULTLIB` directives; `xwin splat` creates the needed symbolic links.
+   Note that the Universal C Runtime that `xwin` currently installs is too old;
+   see [below](#1-point-the-build-at-the-windows-sdk-and-the-visual-c-tools)
+   for how to replace it.
 
 Then pass the location of each of these to `swiftc`:
 
@@ -70,6 +73,9 @@ Microsoft ones, which are only available on Windows:
 An explicit `-use-ld=` always takes precedence. If `-tools-directory` is given,
 the linker and the librarian are looked up in that directory first.
 
+If the Swift SDK for Windows was built without Concurrency, also pass
+`-Xfrontend -disable-implicit-concurrency-module-import`.
+
 The resulting binaries depend on the Swift runtime DLLs (`swiftCore.dll`,
 ...), which need to be deployed next to the executable or be on the `Path`
 on the Windows machine, unless `-static-stdlib` is used.
@@ -82,50 +88,80 @@ on the Windows machine, unless `-static-stdlib` is used.
 
 ## Building the Swift SDK for Windows
 
-The following steps describe how to build the Swift runtime and standard
-library for Windows on a non-Windows host.
+The Swift runtime and standard library for Windows can be built on a
+non-Windows host with a Swift toolchain built for that host (for example with
+`utils/build-script`), using a separate, standard-library-only CMake build.
 
-### 1. Set up Visual Studio environment variables
-Building for Windows requires that the Visual Studio environment variables are
-setup similar to the values on Windows. Currently, the runtime has been tested
-to build against the Windows 10 SDK at revision 10.10.586.
+### 1. Point the build at the Windows SDK and the Visual C++ tools
 
-```bash
-# Visual Studio 2015 does not have VCToolsInstallDir, use VCINSTALLDIR's value
-export UCRTVersion=10.0.10586.0
-export UniversalCRTSdkDir=".../Windows Kits/10"
-export VCToolsInstallDir=".../Microsoft Visual Studio/2017/Community"
-```
-
-### 2. Set up the `visualc` and `ucrt` modules
-The `ucrt.modulemap` located at
-`swift/stdlib/public/Platform/ucrt.modulemap` needs to be copied into
-`${UniversalCRTSdkDir}/Include/${UCRTVersion}/ucrt` as `module.modulemap`. The
-`visualc.modulemap` located at `swift/stdlib/public/Platform/visualc.modulemap`
-needs to be copied into `${VCToolsInstallDir}/include` as `module.modulemap`
-
-### 3. Configure the runtime to be built with the just built `clang`
-Ensure that we use the tools from the just built LLVM and `clang` tools to 
-build the Windows SDK. You will need to pass a few extra options to cmake via
-the `build-script` invocation to achieve this. You will need to expand out the
-path where `llvm-ar` and `llvm-ranlib` are built. These are needed to correctly
-build the static libraries. Note that cross-compiling will require the use of
-`lld`. Ensure that `lld-link.exe` is available to clang via your path.
-
-#### macOS
+The build reads the same variables as a Visual Studio developer prompt:
 
 ```bash
---extra-cmake-options=-DSWIFT_BUILD_RUNTIME_WITH_HOST_COMPILER=FALSE,\
--DCMAKE_AR=<path to llvm-ar>,\
--DCMAKE_RANLIB=<path to llvm-ranlib>,\
--DSWIFT_SDKS='OSX;WINDOWS'
+export VCToolsInstallDir=/opt/winsysroot/VC/Tools/MSVC/14.44.17.14
+export UniversalCRTSdkDir="/opt/winsysroot/Windows Kits/10"
+export WindowsSdkDir="/opt/winsysroot/Windows Kits/10"
+export UCRTVersion=10.0.26100
+export WindowsSDKVersion=10.0.26100
 ```
 
-#### Linux
+The Universal C Runtime must be the one that ships with the Windows SDK. The
+standalone UCRT package that `xwin` currently downloads is the original
+10.0.10240 release, which predates headers such as `corecrt_math.h` that the
+`ucrt` module requires. If `Include/<version>/ucrt/corecrt_math.h` is missing,
+replace `Include/<version>/ucrt` and `Lib/<version>/ucrt` with the contents of
+the Windows SDK's `Universal CRT Headers Libraries and Sources` installer (it
+can be unpacked with `msiextract` from `msitools`).
 
-For Linux, you will need to build the Linux SDK instead of the macOS SDK by
-replacing the cmake option with `-DSWIFT_SDKS='LINUX;WINDOWS'`.
+The Swift module maps for the C runtime and the Windows SDK do not need to be
+copied into the SDK: the build overlays them with a virtual file system.
 
-### 4. Build the Swift runtime and standard library with `ninja`
-From the build directory, you can build the Swift runtime and standard library
-for Windows using `ninja swiftCore-windows-x86_64`.
+### 2. Configure the standard library build
+
+`BUILD` refers to the build directory of the host toolchain.
+
+```bash
+cmake -G Ninja /path/to/swift \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -DCMAKE_C_COMPILER=${BUILD}/llvm-linux-x86_64/bin/clang \
+  -DCMAKE_CXX_COMPILER=${BUILD}/llvm-linux-x86_64/bin/clang++ \
+  -DCMAKE_AR=${BUILD}/llvm-linux-x86_64/bin/llvm-ar \
+  -DCMAKE_RANLIB=${BUILD}/llvm-linux-x86_64/bin/llvm-ranlib \
+  -DLLVM_DIR=${BUILD}/llvm-linux-x86_64/lib/cmake/llvm \
+  -DClang_DIR=${BUILD}/llvm-linux-x86_64/lib/cmake/clang \
+  -DSWIFT_PATH_TO_CMARK_SOURCE=/path/to/cmark \
+  -DSWIFT_PATH_TO_CMARK_BUILD=${BUILD}/cmark-linux-x86_64 \
+  -DSWIFT_NATIVE_LLVM_TOOLS_PATH=${BUILD}/llvm-linux-x86_64/bin \
+  -DSWIFT_NATIVE_CLANG_TOOLS_PATH=${BUILD}/llvm-linux-x86_64/bin \
+  -DSWIFT_NATIVE_SWIFT_TOOLS_PATH=${BUILD}/swift-linux-x86_64/bin \
+  -DSWIFT_INCLUDE_TOOLS=OFF -DSWIFT_INCLUDE_TESTS=OFF -DSWIFT_INCLUDE_DOCS=OFF \
+  -DSWIFT_BUILD_REMOTE_MIRROR=OFF -DSWIFT_BUILD_SWIFT_SYNTAX=OFF \
+  -DSWIFT_BUILD_DYNAMIC_STDLIB=ON -DSWIFT_BUILD_STATIC_STDLIB=OFF \
+  -DSWIFT_BUILD_DYNAMIC_SDK_OVERLAY=ON \
+  -DSWIFT_HOST_VARIANT_SDK=LINUX -DSWIFT_HOST_VARIANT_ARCH=x86_64 \
+  -DSWIFT_SDKS=WINDOWS -DSWIFT_SDK_WINDOWS_ARCHITECTURES=x86_64 \
+  -DSWIFT_PRIMARY_VARIANT_SDK=WINDOWS -DSWIFT_PRIMARY_VARIANT_ARCH=x86_64 \
+  -DSWIFT_ENABLE_EXPERIMENTAL_CONCURRENCY=OFF \
+  -DSWIFT_ENABLE_EXPERIMENTAL_DISTRIBUTED=OFF -DSWIFT_ENABLE_DISPATCH=OFF \
+  -DSWIFT_ENABLE_BACKTRACING=OFF -DSWIFT_ENABLE_RUNTIME_MODULE=OFF \
+  -DSWIFT_ENABLE_EXPERIMENTAL_CXX_INTEROP=OFF -DSWIFT_BUILD_STDLIB_CXX_MODULE=OFF \
+  -DSWIFT_SHOULD_BUILD_EMBEDDED_STDLIB=OFF -DSWIFT_STDLIB_BUILD_PRIVATE=OFF \
+  -DSWIFT_USE_LINKER=lld
+```
+
+Concurrency (and Distributed) are disabled here because their Windows runtime
+depends on libdispatch, which would need to be cross-compiled for Windows
+first.
+
+### 3. Build and install
+
+```bash
+ninja
+DESTDIR=/path/to/Windows.sdk ninja install
+```
+
+This produces the same layout as the `Windows.sdk` shipped with the Windows
+toolchain: the Swift modules, import libraries, DLLs and `swiftrt.obj` in
+`usr/lib/swift/windows`, and the module maps for the C runtime and the
+Windows SDK in `usr/share`. Pass this directory to `swiftc` with `-sdk`, as
+described above.

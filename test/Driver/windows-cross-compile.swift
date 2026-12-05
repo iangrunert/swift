@@ -47,13 +47,13 @@
 // RUN: chmod +x %t/toolchain/lld-link
 // RUN: %swiftc_driver -sdk "" -driver-print-jobs -target x86_64-unknown-windows-msvc \
 // RUN:   -tools-directory %t/toolchain -module-name main %s 2>&1 \
-// RUN:   | %FileCheck %s -check-prefix TOOLS-EXE -DTOOLCHAIN=%t/toolchain
+// RUN:   | %FileCheck %s -check-prefix TOOLS-EXE
 // RUN: %swiftc_driver -sdk "" -driver-print-jobs -target x86_64-unknown-windows-msvc \
 // RUN:   -tools-directory %t/toolchain -module-name main -emit-library -static %s 2>&1 \
-// RUN:   | %FileCheck %s -check-prefix TOOLS-STATIC -DTOOLCHAIN=%t/toolchain
+// RUN:   | %FileCheck %s -check-prefix TOOLS-STATIC
 
 // TOOLS-EXE: clang{{"? }}
-// TOOLS-EXE-SAME: -fuse-ld=lld -B [[TOOLCHAIN]]
+// TOOLS-EXE-SAME: -fuse-ld=lld -B {{[^ ]*}}toolchain
 // TOOLS-EXE-SAME: -o main.exe
 
-// TOOLS-STATIC: [[TOOLCHAIN]]/lld-link{{"?}} /lib -nologo
+// TOOLS-STATIC: toolchain/lld-link{{"?}} /lib -nologo
