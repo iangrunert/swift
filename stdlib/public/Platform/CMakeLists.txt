@@ -580,7 +580,23 @@ set_property(TARGET emscriptenlibc_modulemap PROPERTY FOLDER "Miscellaneous")
 add_dependencies(sdk-overlay emscriptenlibc_modulemap)
 
 if(WINDOWS IN_LIST SWIFT_SDKS)
+  # vcruntime_libcxx.modulemap: the modules of vcruntime.modulemap that precede
+  # the Microsoft STL's (std_config and std), plus vcruntime_cxx.modulemap.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    vcruntime.modulemap vcruntime_cxx.modulemap)
+  file(READ vcruntime.modulemap _vcruntime_modulemap)
+  string(FIND "${_vcruntime_modulemap}" "\nmodule std_config " _stl_start)
+  if(_stl_start EQUAL -1)
+    message(FATAL_ERROR "vcruntime.modulemap has no std_config module")
+  endif()
+  math(EXPR _stl_start "${_stl_start} + 1")
+  string(SUBSTRING "${_vcruntime_modulemap}" 0 ${_stl_start} _vcruntime_modulemap)
+  file(READ vcruntime_cxx.modulemap _vcruntime_cxx_modulemap)
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vcruntime_libcxx.modulemap"
+    "${_vcruntime_modulemap}\n${_vcruntime_cxx_modulemap}")
+
   swift_install_in_component(FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/vcruntime_libcxx.modulemap"
       ucrt.modulemap
       SwiftUCRT.h
       SwiftWinRT.h

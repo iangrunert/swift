@@ -671,11 +671,20 @@ void GetWindowsFileMappings(
 
     llvm::SmallString<261> VCToolsInjection{VCToolsInclude};
     llvm::sys::path::append(VCToolsInjection, "module.modulemap");
-    AuxiliaryFile = GetPlatformAuxiliaryFile("windows", "vcruntime.modulemap",
-                                             VFS, SearchPathOpts);
-    if (!AuxiliaryFile.empty())
+    // vcruntime.modulemap also describes the Microsoft STL, which lives in
+    // the same directory, as the modules std_config and std. With libc++,
+    // those names belong to libc++'s own module map, so use the variant of
+    // vcruntime.modulemap that leaves them out.
+    bool UseLibcxx = Context.LangOpts.EnableCXXInterop &&
+                     Context.LangOpts.CXXStdlib == CXXStdlibKind::Libcxx;
+    AuxiliaryFile = GetPlatformAuxiliaryFile(
+        "windows",
+        UseLibcxx ? "vcruntime_libcxx.modulemap" : "vcruntime.modulemap", VFS,
+        SearchPathOpts);
+    if (!AuxiliaryFile.empty()) {
       fileMapping.redirectedFiles.emplace_back(std::string(VCToolsInjection),
                                                AuxiliaryFile);
+    }
 
     llvm::sys::path::remove_filename(VCToolsInjection);
     llvm::sys::path::append(VCToolsInjection, "vcruntime.apinotes");
@@ -684,6 +693,46 @@ void GetWindowsFileMappings(
     if (!AuxiliaryFile.empty())
       fileMapping.redirectedFiles.emplace_back(std::string(VCToolsInjection),
                                                AuxiliaryFile);
+  }
+
+  // libc++'s C compatibility headers (<errno.h>, <math.h>, ...) wrap the UCRT
+  // headers of the same name with #include_next. The UCRT headers include
+  // each other by those names, which finds libc++'s wrappers first, so a
+  // wrapper in a module of its own forms a cycle with the UCRT's modules
+  // (e.g. corecrt -> std_errno_h -> corecrt). Make the wrappers textual, as
+  // libc++ already does for the ones that may be included more than once.
+  // <__mbstate_t.h> includes the UCRT's <wchar.h> in the same way.
+  if (Context.LangOpts.EnableCXXInterop &&
+      Context.LangOpts.CXXStdlib == CXXStdlibKind::Libcxx &&
+      !SearchPathOpts.getSDKPath().empty()) {
+    llvm::SmallString<261> LibcxxModuleMap{SearchPathOpts.getSDKPath()};
+    llvm::sys::path::append(LibcxxModuleMap, "usr", "include", "c++");
+    llvm::sys::path::append(LibcxxModuleMap, "v1", "module.modulemap");
+    if (auto Buffer = VFS.getBufferForFile(LibcxxModuleMap)) {
+      SmallVector<StringRef, 64> Lines;
+      (*Buffer)->getBuffer().split(Lines, '\n');
+      std::string Rewritten;
+      bool InCWrapper = false;
+      for (StringRef Line : Lines) {
+        if ((Line.starts_with("module std_") && Line.ends_with("_h {")) ||
+            Line == "module std_private_mbstate_t {")
+          InCWrapper = true;
+        else if (Line.starts_with("}"))
+          InCWrapper = false;
+        if (InCWrapper && Line.trim() == "export *")
+          continue;
+        if (InCWrapper && Line.ltrim().starts_with("header \"")) {
+          Rewritten += "  textual ";
+          Rewritten += Line.ltrim();
+        } else {
+          Rewritten += Line;
+        }
+        Rewritten += '\n';
+      }
+      Rewritten.pop_back();
+      fileMapping.overridenFiles.push_back(
+          llvm::MemoryBuffer::getMemBufferCopy(Rewritten, LibcxxModuleMap));
+    }
   }
 
   // Inject empty headers for APIs introduced after the oldest supported SDK

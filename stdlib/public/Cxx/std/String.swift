@@ -14,6 +14,19 @@ import CxxStdlibShim
 
 // MARK: Initializing C++ string from a Swift String
 
+#if os(Windows)
+extension std.string {
+  @usableFromInline @_alwaysEmitIntoClient @unsafe
+  internal init(_copying buffer: UnsafeRawPointer, count: Int) {
+    self.init()
+    self.reserve(numericCast(count))
+    for i in 0..<count {
+      self.push_back(unsafe buffer.load(fromByteOffset: i, as: CChar.self))
+    }
+  }
+}
+#endif
+
 extension std.string {
   /// Creates a C++ string having the same content as the given Swift string.
   ///
@@ -31,6 +44,10 @@ extension std.string {
       // the default stdlib on a particular distro. 
 #if os(Linux)
       unsafe std.string(buffer, string.utf8.count, .init())
+#elseif os(Windows)
+      // Either the Microsoft STL or libc++, whose (pointer, count)
+      // constructors import differently: build the string up instead.
+      unsafe std.string(_copying: buffer, count: string.utf8.count)
 #else
       unsafe std.string(buffer, string.utf8.count)
 #endif
@@ -48,6 +65,9 @@ extension std.string {
   public init(_ string: UnsafePointer<CChar>) {
 #if os(Linux)
     unsafe self.init(string, UTF8._nullCodeUnitOffset(in: string), .init())
+#elseif os(Windows)
+    unsafe self.init(
+      _copying: string, count: UTF8._nullCodeUnitOffset(in: string))
 #else
     unsafe self.init(string, UTF8._nullCodeUnitOffset(in: string))
 #endif

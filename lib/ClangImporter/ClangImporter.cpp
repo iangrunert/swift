@@ -841,6 +841,21 @@ void importer::getNormalInvocationArguments(
   } else {
     if (triple.isWindowsMSVCEnvironment()) {
       llvm::SmallString<261> path; // MAX_PATH + 1
+
+      // Clang's MSVC driver never adds libc++'s headers, so when libc++ is
+      // selected, find them in the SDK (usr/include/c++/v1), which is where
+      // a libc++ built for the target installs them alongside its
+      // __config_site. They must come before the Visual C++ include
+      // directory, which holds both vcruntime and the Microsoft STL.
+      if (LangOpts.EnableCXXInterop &&
+          LangOpts.CXXStdlib == CXXStdlibKind::Libcxx) {
+        path = searchPathOpts.getSDKPath();
+        llvm::sys::path::append(path, "usr", "include", "c++", "v1");
+        llvm::sys::path::native(path);
+        invocationArgStrs.push_back("-isystem");
+        invocationArgStrs.push_back(std::string(path.str()));
+      }
+
       path = searchPathOpts.getSDKPath();
       llvm::sys::path::append(path, "usr", "include");
       llvm::sys::path::native(path);

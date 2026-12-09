@@ -411,11 +411,18 @@ void CompilerInvocation::computeCXXStdlibOptions(
   // always assumes libstdc++, which is incorrect: the Microsoft stdlib is
   // normally used.
   if (LangOpts.Target.isOSWindows()) {
-    // In the future, we should support libc++ on Windows. That would require
-    // the MSVC driver to support it first
-    // (see https://reviews.llvm.org/D101479).
+    // The Microsoft C++ standard library is the default. libc++ can be
+    // selected with `-Xcc -stdlib=libc++`. Clang's MSVC driver does not add
+    // the libc++ headers to the search path (see
+    // https://reviews.llvm.org/D101479), so the ClangImporter adds them.
     LangOpts.CXXStdlib = CXXStdlibKind::Msvcprt;
     LangOpts.PlatformDefaultCXXStdlib = CXXStdlibKind::Msvcprt;
+    for (const auto &arg : ClangImporterOpts.ExtraArgs) {
+      StringRef value(arg);
+      if (value.consume_front("-stdlib="))
+        LangOpts.CXXStdlib = value == "libc++" ? CXXStdlibKind::Libcxx
+                                               : CXXStdlibKind::Msvcprt;
+    }
   } else if (LangOpts.Target.isOSLinux() || LangOpts.Target.isOSDarwin() ||
              LangOpts.Target.isOSFreeBSD()) {
     auto [clangDriver, clangDiagEngine, clangDiagOpts] =

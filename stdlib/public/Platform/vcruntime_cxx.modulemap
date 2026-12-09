@@ -1,0 +1,38 @@
+//===--- vcruntime_cxx.modulemap ------------------------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+// Appended to the modules of vcruntime.modulemap that precede the Microsoft
+// STL's to form vcruntime_libcxx.modulemap, which is used in place of
+// vcruntime.modulemap when C++ interop uses libc++.
+//
+// libc++ builds on the C++ support headers of vcruntime, which the Microsoft
+// STL's modules include textually. Give them a module of their own, so that a
+// declaration such as std::align_val_t is visible wherever <vcruntime_new.h>
+// is.
+module vcruntime_cxx [system] {
+  requires cplusplus
+
+  module exception {
+    header "vcruntime_exception.h"
+    export *
+  }
+
+  module new {
+    header "vcruntime_new.h"
+    export *
+  }
+
+  module typeinfo {
+    header "vcruntime_typeinfo.h"
+    export *
+  }
+}
