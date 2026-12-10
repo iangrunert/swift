@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#if !$Embedded && os(Windows)
+#if !$Embedded && os(Windows) && !SWIFT_STDLIB_SINGLE_THREADED_CONCURRENCY
 
 import Swift
 

@@ -1869,6 +1869,11 @@ function(add_swift_target_library_single target name)
           if(type STREQUAL "SHARED_LIBRARY")
             set(import_library ${library}_IMPLIB)
           endif()
+        elseif(library MATCHES "^swift.*-windows-")
+          # A library of the Swift SDK that is added later, e.g. swiftCRT for
+          # _Concurrency: pick its import library when the build is generated.
+          set(import_library
+            "$<IF:$<STREQUAL:$<TARGET_PROPERTY:${library},TYPE>,SHARED_LIBRARY>,${library}_IMPLIB,${library}>")
         endif()
         list(APPEND import_libraries ${import_library})
       endforeach()
